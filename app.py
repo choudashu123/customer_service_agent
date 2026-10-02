@@ -92,6 +92,16 @@ def chat(body: ChatIn) -> JSONResponse:
     except RuntimeError as exc:  # no LLM key configured
         return _chat_error(sid, str(exc), 503)
     except Exception as exc:  # provider/model/network failure — keep it JSON
+        detail = str(exc)
+        if "not allowed by policy" in detail:
+            return _chat_error(
+                sid,
+                "LLM call failed: outbound OpenAI traffic was blocked by a "
+                "process/network policy (often an IDE HTTP proxy). Restart "
+                "the app with ./run.sh from a normal terminal, or set "
+                "GOOGLE_API_KEY / ANTHROPIC_API_KEY instead.",
+                502,
+            )
         return _chat_error(sid, f"LLM call failed: {type(exc).__name__}: {exc}", 502)
     return JSONResponse({
         "session_id": sid,

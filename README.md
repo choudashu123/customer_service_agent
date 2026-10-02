@@ -2,6 +2,7 @@
 Doc: https://docs.google.com/document/d/1zhD-A_SDZfKFbFXtWn2L0X-MVP6LA9q-AsRDNtKmA78/edit?usp=sharing
 Video: https://youtu.be/RiDgVbCtPdg
 Github repo: https://github.com/choudashu123/customer_service_agent.git
+PPT: https://docs.google.com/document/d/1QOT2ynw0Lmd-sG3vEdlrWV_stdvKnGWldSdwKx93VOk/edit?usp=sharing
 
 # AI Customer Service & Booking Agent
 

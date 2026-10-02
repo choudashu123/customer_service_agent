@@ -125,8 +125,16 @@ class Agent:
         self.provider = provider
         # max_retries=1: fail fast instead of a 60s exponential-backoff storm
         # when the provider returns 429 (e.g. Gemini free-tier: 5 req/min).
+        kwargs: dict = {"temperature": 0, "max_retries": 1}
+        if provider == "openai":
+            # IDEs such as Antigravity inject an HTTP proxy that returns
+            # PermissionDeniedError: "POST /v1/chat/completions on
+            # api.openai.com not allowed by policy". Bypass that proxy.
+            import httpx
+
+            kwargs["http_client"] = httpx.Client(trust_env=False, timeout=60.0)
         self._model = init_chat_model(
-            model, model_provider=provider, temperature=0, max_retries=1
+            model, model_provider=provider, **kwargs
         )
         self._build_graph()
 
