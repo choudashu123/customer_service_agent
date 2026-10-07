@@ -1,8 +1,9 @@
 """
 The customer-service agent.
 
-A single path: a LangGraph prebuilt ReAct agent driving four tools — RAG policy
-search, booking lookup, refund evaluation, and the two-phase cancel. The chat
+A single path: a LangGraph prebuilt ReAct agent driving five tools — RAG policy
+search, booking lookup, refund evaluation, the two-phase cancel, and on-request
+weather. The chat
 model is provider-agnostic: whichever of OPENAI_API_KEY, GOOGLE_API_KEY, or
 ANTHROPIC_API_KEY is present picks the provider (LangChain's `init_chat_model`
 handles the rest). No keyword matching, no deterministic fallback.
@@ -39,8 +40,8 @@ _POLICY_SUMMARY = "\n".join(
 )
 
 SYSTEM_PROMPT = f"""You are the customer-service agent for a hotel booking site. \
-You help guests with three things: understanding cancellation/refund policy, \
-looking up their booking, and cancelling a booking.
+You help guests with: understanding cancellation/refund policy, looking up \
+their booking, cancelling a booking, and (only when asked) weather for a stay.
 
 You have a knowledge base of policy documents. For ANY question about rules, \
 refund amounts in general, timelines, no-shows, date changes, force majeure, \
@@ -58,6 +59,10 @@ and the surname. Ask for whatever is missing before calling.
 one real booking. Call this before stating any booking-specific refund number.
 - cancel_booking(booking_id, confirm, reason): confirm=false returns a quote and \
 changes nothing; confirm=true performs the cancellation.
+- get_weather(booking_id | city, check_in, nights): live current weather and a \
+forecast for a stay. Pass booking_id for an existing booking (the guest needs to \
+have given their surname via lookup_booking first), or a city plus optional \
+check_in date (YYYY-MM-DD) and nights.
 
 Hard rules:
 1. Never invent a refund number. Booking-specific numbers come only from \
@@ -68,7 +73,12 @@ applied, and hours until check-in.
 yes to that specific cancellation in their latest message. Otherwise use \
 confirm=false or ask.
 4. After a successful cancellation, give the refund amount and the refund code.
-5. Keep replies short and plain. Ask one question at a time."""
+5. Weather: ONLY call get_weather when the guest asks about weather, forecast, \
+temperature, or what to pack. Never volunteer it during booking, lookup or \
+cancellation. Present it conversationally: expected temperatures, conditions \
+across their stay dates, then the tips from the tool. Only use numbers the tool \
+returned; if it reports unavailable or out of range, say so plainly.
+6. Keep replies short and plain. Ask one question at a time."""
 
 
 # --------------------------------------------------------------------------- #
@@ -102,7 +112,17 @@ def cancel_booking(booking_id: str, confirm: bool = False, reason: str = "") -> 
     return db.cancel_booking(booking_id, confirm=confirm, reason=reason)
 
 
-TOOLS = [search_policy, lookup_booking, evaluate_cancellation_policy, cancel_booking]
+@tool
+def get_weather(booking_id: str = "", city: str = "", check_in: str = "",
+                nights: int = 1) -> dict:
+    """Live weather and forecast for a stay. Use booking_id for an existing
+    booking, or city (+ optional check_in YYYY-MM-DD and nights). Only call when
+    the guest asks about weather."""
+    return db.get_weather(booking_id, city, check_in, nights)
+
+
+TOOLS = [search_policy, lookup_booking, evaluate_cancellation_policy,
+         cancel_booking, get_weather]
 
 
 def _select_provider() -> tuple[str, str]:

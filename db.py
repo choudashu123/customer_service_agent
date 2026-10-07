@@ -11,6 +11,7 @@ from pathlib import Path
 
 import policy
 import rag
+import weather
 
 DB_PATH = Path(__file__).resolve().parent / "bookings.db"
 
@@ -264,3 +265,21 @@ def cancel_booking(booking_id: str, confirm: bool = False, reason: str = "") -> 
             "refund_amount": refund, "refund_code": code,
             "currency": row["currency"], "cancelled_at": ts,
             "rule_applied": quote["rule_applied"], "reason": reason}
+
+
+def get_weather(booking_id: str = "", city: str = "", check_in: str = "",
+                nights: int = 1) -> dict:
+    """Weather for a booked stay (by reference) or for any city/dates."""
+    if booking_id:
+        row = get_booking(booking_id)
+        if not row:
+            return {"ok": False, "reason": "Booking not found."}
+        with _conn() as c:
+            h = c.execute("SELECT city FROM hotels WHERE name = ?",
+                          (row["hotel"],)).fetchone()
+        if not h:
+            return {"ok": False, "reason": "Couldn't determine the hotel's city."}
+        return weather.stay_weather(h["city"], row["check_in"], row["nights"])
+    if not city:
+        return {"ok": False, "reason": "Need a booking reference or a city."}
+    return weather.stay_weather(city, check_in or None, nights)

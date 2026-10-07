@@ -8,7 +8,7 @@ Run:  .venv/bin/python -m pytest -q
 from __future__ import annotations
 
 import importlib
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
@@ -189,3 +189,36 @@ def test_hotel_catalog_and_booking_flow(tmp_path):
 if __name__ == "__main__":
     import subprocess, sys
     sys.exit(subprocess.call([sys.executable, "-m", "pytest", "-q", __file__]))
+
+
+# --------------------------------------------------------------------------- #
+# weather (network faked)                                                     #
+# --------------------------------------------------------------------------- #
+def _fake_fetch(url, params):
+    days = [(date(2026, 10, 7) + timedelta(days=i)).isoformat() for i in range(16)]
+    return {"current": {"temperature_2m": 10.0, "apparent_temperature": 8.0,
+                        "weather_code": 61},
+            "daily": {"time": days, "weather_code": [63] * 16,
+                      "temperature_2m_max": [14.0] * 16, "temperature_2m_min": [4.0] * 16,
+                      "precipitation_probability_max": [80] * 16,
+                      "wind_speed_10m_max": [20.0] * 16}}
+
+
+def test_weather_clipped_to_stay_with_tips():
+    import weather
+    r = weather.stay_weather("Queenstown", "2026-10-10T15:00:00", 2,
+                             fetch=_fake_fetch, today=date(2026, 10, 7))
+    assert [d["date"] for d in r["forecast"]] == ["2026-10-10", "2026-10-11"]
+    assert any("umbrella" in t for t in r["tips"])
+    assert any("Cold nights" in t for t in r["tips"])
+
+
+def test_weather_beyond_horizon_and_failure():
+    import weather
+    far = weather.stay_weather("Sydney", "2027-01-01", 3, fetch=_fake_fetch,
+                               today=date(2026, 10, 7))
+    assert far["forecast"] == [] and "window" in far["note"]
+
+    def boom(url, params):
+        raise OSError("offline")
+    assert weather.stay_weather("Sydney", fetch=boom)["ok"] is False
