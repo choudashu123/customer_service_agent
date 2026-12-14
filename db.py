@@ -273,13 +273,20 @@ def get_weather(booking_id: str = "", city: str = "", check_in: str = "",
     if booking_id:
         row = get_booking(booking_id)
         if not row:
+            if city:
+                return weather.stay_weather(city, check_in or None, nights)
             return {"ok": False, "reason": "Booking not found."}
-        with _conn() as c:
-            h = c.execute("SELECT city FROM hotels WHERE name = ?",
-                          (row["hotel"],)).fetchone()
-        if not h:
+        # bookings.hotel is stored as "Name, City"
+        booked_city = row["hotel"].rsplit(",", 1)[-1].strip() if "," in row["hotel"] else ""
+        if city and booked_city and city.strip().lower() != booked_city.lower():
+            return weather.stay_weather(city, check_in or None, nights)
+        if not booked_city:
             return {"ok": False, "reason": "Couldn't determine the hotel's city."}
-        return weather.stay_weather(h["city"], row["check_in"], row["nights"])
+        return weather.stay_weather(
+            booked_city,
+            check_in or row["check_in"],
+            nights if check_in else row["nights"],
+        )
     if not city:
         return {"ok": False, "reason": "Need a booking reference or a city."}
     return weather.stay_weather(city, check_in or None, nights)

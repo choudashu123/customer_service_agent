@@ -222,3 +222,64 @@ def test_weather_beyond_horizon_and_failure():
     def boom(url, params):
         raise OSError("offline")
     assert weather.stay_weather("Sydney", fetch=boom)["ok"] is False
+
+
+def test_get_weather_resolves_city_from_booking(monkeypatch):
+    import db, weather
+    seen = {}
+    monkeypatch.setattr(weather, "stay_weather",
+                        lambda city, ci, n: seen.update(city=city) or {"ok": True})
+    monkeypatch.setattr(db, "get_booking", lambda b: {
+        "hotel": "Alpine Lodge, Queenstown", "check_in": "2026-10-17T15:00:00+00:00",
+        "nights": 3})
+    assert db.get_weather(booking_id="HTL-105")["ok"] is True
+    assert seen["city"] == "Queenstown"
+
+
+def test_weather_geocodes_country_code_alias_and_bad_date():
+    import weather
+    queries = []
+
+    def fake_fetch(url, params):
+        if "geocoding" in url:
+            queries.append(params["name"])
+            if params["name"] == "London, UK":
+                return {"results": []}
+            if params["name"] == "London":
+                return {"results": [
+                    {"name": "London", "admin1": "Ontario", "country": "Canada",
+                     "country_code": "CA", "latitude": 42.98, "longitude": -81.25},
+                    {"name": "London", "admin1": "England", "country": "United Kingdom",
+                     "country_code": "GB", "latitude": 51.51, "longitude": -0.13},
+                ]}
+            if params["name"] == "Bengaluru":
+                return {"results": [
+                    {"name": "Bengaluru", "admin1": "Karnataka", "country": "India",
+                     "country_code": "IN", "latitude": 12.97, "longitude": 77.59},
+                ]}
+            return {"results": []}
+        return _fake_fetch(url, params)
+
+    uk = weather.stay_weather("London, UK", fetch=fake_fetch, today=date(2026, 10, 7))
+    assert uk["ok"] is True
+    assert uk["location"] == "London, England, United Kingdom"
+    assert len(uk["forecast"]) == 3
+
+    blr = weather.stay_weather("Bangalore", fetch=fake_fetch, today=date(2026, 10, 7))
+    assert blr["ok"] is True
+    assert "Bengaluru" in queries and blr["location"] == "Bengaluru, Karnataka, India"
+
+    bad = weather.stay_weather("Sydney", check_in="not-a-date", fetch=_fake_fetch)
+    assert bad["ok"] is False and "check_in" in bad["reason"]
+
+
+def test_get_weather_prefers_explicit_different_city_over_booking(monkeypatch):
+    import db, weather
+    seen = {}
+    monkeypatch.setattr(weather, "stay_weather",
+                        lambda city, ci, n: seen.update(city=city, ci=ci, n=n) or {"ok": True})
+    monkeypatch.setattr(db, "get_booking", lambda b: {
+        "hotel": "Harbour View Hotel, Sydney", "check_in": "2026-10-17T15:00:00+00:00",
+        "nights": 3})
+    assert db.get_weather(booking_id="HTL-101", city="Tokyo")["ok"] is True
+    assert seen == {"city": "Tokyo", "ci": None, "n": 1}

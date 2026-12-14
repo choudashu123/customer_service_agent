@@ -21,10 +21,31 @@ _HORIZON_DAYS = 16  # Open-Meteo's forecast limit
 # The demo hotels' cities, pinned so ambiguous names (Queenstown NZ vs ZA)
 # never geocode to the wrong place. Anything else goes through the geocoder.
 _KNOWN = {
-    "sydney": (-33.8688, 151.2093),
-    "queenstown": (-45.0312, 168.6626),
-    "melbourne": (-37.8136, 144.9631),
-    "gold coast": (-28.0167, 153.4000),
+    "sydney": (-33.8688, 151.2093, "Sydney, Australia"),
+    "queenstown": (-45.0312, 168.6626, "Queenstown, New Zealand"),
+    "melbourne": (-37.8136, 144.9631, "Melbourne, Australia"),
+    "gold coast": (-28.0167, 153.4000, "Gold Coast, Australia"),
+}
+
+# Historical/common city names that Open-Meteo's geocoder maps to tiny towns
+# unless normalized to the official name.
+_ALIASES = {
+    "bangalore": "Bengaluru",
+    "bombay": "Mumbai",
+    "calcutta": "Kolkata",
+    "madras": "Chennai",
+    "trivandrum": "Thiruvananthapuram",
+    "cochin": "Kochi",
+    "pondicherry": "Puducherry",
+    "benares": "Varanasi",
+    "peking": "Beijing",
+    "saigon": "Ho Chi Minh City",
+}
+
+_COUNTRY_ALIASES = {
+    "uk": "gb", "u.k.": "gb",
+    "usa": "us", "u.s.": "us", "u.s.a.": "us",
+    "uae": "ae",
 }
 
 # WMO weather interpretation codes -> plain words.
@@ -47,12 +68,50 @@ def _get_json(url: str, params: dict) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _match_qualifiers(hit: dict, qualifiers: list[str]) -> bool:
+    code = (hit.get("country_code") or "").strip().lower()
+    fields = [
+        (hit.get("country") or "").lower(),
+        (hit.get("admin1") or "").lower(),
+        (hit.get("admin2") or "").lower(),
+    ]
+    for q in qualifiers:
+        norm = _COUNTRY_ALIASES.get(q, q)
+        if not (code == norm or any(norm in f for f in fields if f)):
+            return False
+    return True
+
+
+def _format_location(hit: dict, fallback: str) -> str:
+    parts = []
+    for key in ("name", "admin1", "country"):
+        val = (hit.get(key) or "").strip()
+        if val and val not in parts:
+            parts.append(val)
+    return ", ".join(parts) if parts else fallback
+
+
 def _locate(city: str, fetch: Fetch) -> Optional[tuple]:
-    key = city.strip().lower()
+    raw = city.strip()
+    if not raw:
+        return None
+    key = raw.lower()
     if key in _KNOWN:
         return _KNOWN[key]
-    hits = fetch(_GEOCODE, {"name": city, "count": 1}).get("results") or []
-    return (hits[0]["latitude"], hits[0]["longitude"]) if hits else None
+
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    place = _ALIASES.get(parts[0].lower(), parts[0])
+    qualifiers = [p.lower() for p in parts[1:]]
+    query = ", ".join([place, *parts[1:]]) if qualifiers else place
+
+    hits = fetch(_GEOCODE, {"name": query, "count": 5}).get("results") or []
+    if not hits and qualifiers:
+        candidates = fetch(_GEOCODE, {"name": place, "count": 10}).get("results") or []
+        hits = [h for h in candidates if _match_qualifiers(h, qualifiers)]
+    if not hits:
+        return None
+    top = hits[0]
+    return (top["latitude"], top["longitude"], _format_location(top, raw))
 
 
 def _tips(days: list) -> list:
@@ -100,7 +159,7 @@ def stay_weather(city: str, check_in: Optional[str] = None, nights: int = 1,
         where = _locate(city, fetch)
         if not where:
             return {"ok": False, "reason": f"Couldn't find a location called '{city}'."}
-        lat, lon = where
+        lat, lon, location = where
         data = fetch(_FORECAST, {
             "latitude": lat, "longitude": lon, "timezone": "auto",
             "forecast_days": _HORIZON_DAYS,
@@ -124,14 +183,18 @@ def stay_weather(city: str, check_in: Optional[str] = None, nights: int = 1,
 
     cur = data.get("current", {})
     out = {
-        "ok": True, "city": city,
+        "ok": True, "city": city, "location": location,
         "current": {"temp_c": cur.get("temperature_2m"),
                     "feels_like_c": cur.get("apparent_temperature"),
                     "conditions": _WMO.get(cur.get("weather_code"), "unsettled")},
     }
 
     if check_in:
-        start = datetime.fromisoformat(check_in.strip().replace("Z", "")).date()
+        try:
+            start = datetime.fromisoformat(check_in.strip().replace("Z", "")).date()
+        except ValueError:
+            return {"ok": False,
+                    "reason": f"Invalid check_in date '{check_in}'. Use YYYY-MM-DD."}
         end = start + timedelta(days=max(nights, 1) - 1)
         out["stay"] = {"check_in": start.isoformat(), "check_out_night": end.isoformat()}
         days = [x for x in days if start.isoformat() <= x["date"] <= end.isoformat()]
